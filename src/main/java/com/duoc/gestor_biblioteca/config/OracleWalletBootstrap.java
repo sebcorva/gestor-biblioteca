@@ -1,5 +1,6 @@
 package com.duoc.gestor_biblioteca.config;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -7,6 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -28,9 +30,20 @@ public final class OracleWalletBootstrap {
 	private OracleWalletBootstrap() {
 	}
 
+	/** Descarga del ZIP del wallet; en produccion es S3, en los tests un ZIP en memoria. */
+	@FunctionalInterface
+	interface WalletDownloader {
+		InputStream download(String bucket, String key, Region region) throws IOException;
+	}
+
 	public static void loadFromEnvironment() {
-		String bucket = System.getenv(BUCKET_ENV);
-		String key = System.getenv(KEY_ENV);
+		loadFromEnvironment(System::getenv, OracleWalletBootstrap::downloadFromS3);
+	}
+
+	// Recibe las variables de entorno y la descarga como parametros para poder probarlo sin AWS
+	static void loadFromEnvironment(UnaryOperator<String> environment, WalletDownloader downloader) {
+		String bucket = environment.apply(BUCKET_ENV);
+		String key = environment.apply(KEY_ENV);
 		boolean hasBucket = bucket != null && !bucket.isBlank();
 		boolean hasKey = key != null && !key.isBlank();
 
@@ -41,31 +54,33 @@ public final class OracleWalletBootstrap {
 			throw new IllegalStateException(BUCKET_ENV + " and " + KEY_ENV + " must both be configured.");
 		}
 
-		String region = System.getenv("AWS_REGION");
+		String region = environment.apply("AWS_REGION");
 		if (region == null || region.isBlank()) {
-			region = System.getenv("AWS_DEFAULT_REGION");
+			region = environment.apply("AWS_DEFAULT_REGION");
 		}
 		if (region == null || region.isBlank()) {
 			throw new IllegalStateException("AWS_REGION must be configured to load the Oracle wallet from S3.");
 		}
 
-		String walletDirectory = System.getenv("TNS_ADMIN");
+		String walletDirectory = environment.apply("TNS_ADMIN");
 		if (walletDirectory == null || walletDirectory.isBlank()) {
 			walletDirectory = "/app/wallet";
 		}
-		loadFromS3(bucket, key, Region.of(region), Path.of(walletDirectory));
+		loadWallet(bucket, key, Region.of(region), Path.of(walletDirectory), downloader);
 	}
 
-	static void loadFromS3(String bucket, String key, Region region, Path walletDirectory) {
+	static void loadWallet(String bucket, String key, Region region, Path walletDirectory,
+			WalletDownloader downloader) {
 		Path stagingDirectory = null;
 		try {
-			stagingDirectory = Files.createTempDirectory("oracle-wallet-");
-			try (S3Client s3 = S3Client.builder().region(region).build();
-					ResponseInputStream<GetObjectResponse> object = s3.getObject(
-							GetObjectRequest.builder().bucket(bucket).key(key).build())) {
-				extractWallet(object, stagingDirectory);
+			// El staging va dentro del directorio del wallet (solo lo puede escribir el usuario de la app),
+			// no en el /tmp compartido del sistema, donde otro proceso podria leer o reemplazar los archivos.
+			Path walletRoot = Files.createDirectories(walletDirectory.toAbsolutePath().normalize());
+			stagingDirectory = Files.createTempDirectory(walletRoot, ".staging-");
+			try (InputStream archive = downloader.download(bucket, key, region)) {
+				extractWallet(archive, stagingDirectory);
 			}
-			copyWalletFiles(stagingDirectory, walletDirectory);
+			copyWalletFiles(stagingDirectory, walletRoot);
 		}
 		catch (IOException | S3Exception exception) {
 			throw new IllegalStateException("Unable to load the Oracle wallet from S3.", exception);
@@ -74,6 +89,15 @@ public final class OracleWalletBootstrap {
 			if (stagingDirectory != null) {
 				deleteStagingDirectory(stagingDirectory);
 			}
+		}
+	}
+
+	// El wallet pesa pocos KB: se lee completo para poder cerrar el cliente de S3 de inmediato
+	static InputStream downloadFromS3(String bucket, String key, Region region) throws IOException {
+		try (S3Client s3 = S3Client.builder().region(region).build();
+				ResponseInputStream<GetObjectResponse> object = s3.getObject(
+						GetObjectRequest.builder().bucket(bucket).key(key).build())) {
+			return new ByteArrayInputStream(object.readAllBytes());
 		}
 	}
 

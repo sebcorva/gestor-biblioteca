@@ -27,6 +27,18 @@ class OracleJdbcUrlTest {
 	}
 
 	@Test
+	void usesDefaultWalletDirectoryWhenTnsAdminIsBlank() {
+		assertEquals("jdbc:oracle:thin:@petdb_tp?TNS_ADMIN=/app/wallet",
+				OracleJdbcUrl.normalize("petdb_tp", "   "));
+	}
+
+	@Test
+	void requiresDatabaseUrl() {
+		assertThrows(IllegalArgumentException.class, () -> OracleJdbcUrl.normalize(null, null));
+		assertThrows(IllegalArgumentException.class, () -> OracleJdbcUrl.normalize("  ", null));
+	}
+
+	@Test
 	void rejectsInvalidTnsAlias() {
 		assertThrows(IllegalArgumentException.class, () -> OracleJdbcUrl.normalize("petdb_tp?unexpected=true", null));
 	}

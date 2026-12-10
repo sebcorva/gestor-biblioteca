@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
@@ -34,6 +35,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import com.duoc.gestor_biblioteca.config.SecurityConfig;
 import com.duoc.gestor_biblioteca.dto.ComentarioResponse;
 import com.duoc.gestor_biblioteca.dto.PublicacionResponse;
+import com.duoc.gestor_biblioteca.exception.RecursoNoEncontradoException;
 import com.duoc.gestor_biblioteca.model.Genero;
 import com.duoc.gestor_biblioteca.security.JwtService;
 import com.duoc.gestor_biblioteca.security.UsuarioAutenticado;
@@ -77,6 +79,39 @@ class PermisosWebTest {
         mvc.perform(get("/publicaciones")).andExpect(status().isOk());
         mvc.perform(get("/publicaciones").param("q", "asimov")).andExpect(status().isOk());
         mvc.perform(get("/publicaciones/1/comentarios")).andExpect(status().isOk());
+    }
+
+    @Test
+    void detalleDePublicacionEsPublicoY404SiNoExiste() throws Exception {
+        when(publicacionService.getPublicacionById(1L)).thenReturn(respuesta(2L));
+        when(publicacionService.getPublicacionById(99L))
+                .thenThrow(new RecursoNoEncontradoException("No existe la publicacion con id 99"));
+
+        mvc.perform(get("/publicaciones/1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.titulo").value("Fundación"));
+        mvc.perform(get("/publicaciones/99"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.mensaje").value("No existe la publicacion con id 99"));
+    }
+
+    @Test
+    void idConFormatoInvalidoDa400() throws Exception {
+        mvc.perform(get("/publicaciones/abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.mensaje").value("El parametro 'id' tiene un formato invalido"));
+    }
+
+    @Test
+    void jsonMalFormadoDa400() throws Exception {
+        mvc.perform(conToken(json(post("/publicaciones"), "{\"titulo\":"), token(2L, "USUARIO", true)))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void headerSinPrefijoBearerSeTrataComoAnonimo() throws Exception {
+        mvc.perform(json(post("/publicaciones"), BODY_PUBLICACION).header("Authorization", "Basic dXN1YXJpbw=="))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

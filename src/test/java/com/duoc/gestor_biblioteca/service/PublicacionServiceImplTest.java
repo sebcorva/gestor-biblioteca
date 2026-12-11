@@ -56,6 +56,16 @@ class PublicacionServiceImplTest {
     }
 
     @Test
+    void detalleExistenteDevuelveLaPublicacion() {
+        when(publicacionRepository.findById(1L)).thenReturn(Optional.of(publicacion(1L)));
+
+        PublicacionResponse detalle = service.getPublicacionById(1L);
+
+        assertThat(detalle.titulo()).isEqualTo("Fundación");
+        assertThat(detalle.usuarioId()).isEqualTo(1L);
+    }
+
+    @Test
     void detalleInexistenteLanza404() {
         when(publicacionRepository.findById(99L)).thenReturn(Optional.empty());
 

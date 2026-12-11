@@ -7,6 +7,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
@@ -47,6 +48,22 @@ class ComentarioServiceImplTest {
 
         assertThatThrownBy(() -> service.listarPorPublicacion(99L))
                 .isInstanceOf(RecursoNoEncontradoException.class);
+    }
+
+    @Test
+    void listarDevuelveLosComentariosDeLaPublicacion() {
+        Publicacion publicacion = new Publicacion();
+        publicacion.setIdPublicacion(5L);
+        Comentario comentario = comentarioDe(1L);
+        comentario.setPublicacion(publicacion);
+        when(publicacionRepository.existsById(5L)).thenReturn(true);
+        when(comentarioRepository.findByPublicacion_IdPublicacionOrderByFechaAsc(5L)).thenReturn(List.of(comentario));
+
+        List<ComentarioResponse> comentarios = service.listarPorPublicacion(5L);
+
+        assertThat(comentarios).hasSize(1);
+        assertThat(comentarios.get(0).publicacionId()).isEqualTo(5L);
+        assertThat(comentarios.get(0).contenido()).isEqualTo("Comentario");
     }
 
     @Test
